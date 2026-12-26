@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-jobs: Work to do later. Kept until it is done. The picture is of Lanternlight, an olive rattlesnake by a marsh full of fireflies.">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-jobs: Background jobs that are not lost in a restart. The picture is of Lanternlight, an olive rattlesnake by a marsh full of fireflies.">
 </p>
 
 <h1 align="center">rattle-jobs</h1>
 
 <p align="center">
-  <b>Background jobs for <a href="https://github.com/anthropics/rattle">Rattle</a>, kept with your app's own records.</b>
+  <b>Background jobs for <a href="https://github.com/anthropics/rattle">Rattle</a>, saved together with your app's data.</b>
 </p>
 
 <p align="center">
