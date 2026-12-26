@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-//! Work to do later, kept in the app's own `rattle-store`.
+//! Background jobs, saved in your app's own `rattle-store`.
 //!
-//! [`add`] a job in the same change as the records that it is about, so there
-//! is never one without the other. A worker [`take`]s the next job that is
-//! due, and [`finish`]es it in the same change as what it did. If the worker
-//! dies, the job comes back by itself. After [`MOST_TRIES`] it is put aside,
-//! and [`failed`] lists it.
+//! Call [`add`] in the same change as the records that the job is about. Then
+//! either both are saved, or neither. A worker calls [`take`] to get the next
+//! job that is due, and [`finish`] in the same change that saves the result.
 //!
-//! What a job does outside the store, such as sending an email, can happen
-//! twice: its worker may die after it and before [`finish`].
+//! If a worker crashes, another one can take the job later. A job that fails
+//! [`MOST_TRIES`] times is moved to a list of failed jobs. See [`failed`].
+//!
+//! Work outside the store, such as sending an email, can happen twice, because
+//! a worker can crash after it and before [`finish`].
 //!
 //! The whole library is proved not to panic.
 
