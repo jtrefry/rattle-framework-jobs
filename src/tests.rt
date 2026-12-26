@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+
+use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use store::{Folder, Key, Memory, Storage, Store};
+
+use crate::{add, again, drop_failed, fail, failed, finish, later, take, MOST_TRIES};
+
+fn key(folder: &str, name: &str) -> Key {
+    Folder::root().folder(folder).unwrap().key(name).unwrap()
+}
+
+/// 80 jobs and 6 workers. Every eleventh start dies without a word. Each job
+/// must be counted once, in its own change.
+fn many_workers<S: Storage + Send + Sync + 'static>(open: impl Fn() -> Arc<Store<S>>, name: &str) {
+    let store = open();
+    store
+        .change(|change| -> io::Result<()> {
+            for _ in 0..80 {
+                add(change, 100, "count", "1")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::new(AtomicUsize::new(100));
+    let workers: Vec<thread::JoinHandle<()>> = (0..6)
+        .map(|_| {
+            let (store, starts, clock) = (open(), starts.clone(), clock.clone());
+            thread::spawn(move || loop {
+                let now = clock.load(Ordering::Relaxed) as u64;
+                let Some(job) = take(&store, now, 30).unwrap() else {
+                    if store.list::<crate::Work>(&Folder::root().folder("jobs").unwrap(), "", 1).unwrap().is_empty() {
+                        return;
+                    }
+                    // Nothing is due: let time pass, until the dead workers' jobs come back.
+                    clock.fetch_add(5, Ordering::Relaxed);
+                    thread::sleep(Duration::from_millis(3));
+                    continue;
+                };
+                if starts.fetch_add(1, Ordering::Relaxed) % 11 == 10 {
+                    continue;
+                }
+                store
+                    .change(|change| -> io::Result<()> {
+                        if finish(change, &job)? {
+                            let done = key("done", &job.work.id);
+                            let times = change.get::<i64>(&done)?.unwrap_or(0);
+                            change.put(&done, &(times + 1))?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    let done: Vec<(String, i64)> = store.list(&Folder::root().folder("done").unwrap(), "", 1000).unwrap();
+    println!("{name}: {} starts for 80 jobs", starts.load(Ordering::Relaxed));
+    assert_eq!(done.len(), 80);
+    assert!(done.iter().all(|(_, times)| *times == 1), "{done:?}");
+}
+
+#[test]
+fn every_job_is_done_once() {
+    let memory = Arc::new(Store::new(Memory::new()));
+    many_workers(|| memory.clone(), "memory");
+}
+
+/// A job that kills its worker each time, next to one that does not.
+#[test]
+fn a_job_that_never_works_is_put_aside_and_can_be_tried_again() {
+    let store = Store::new(Memory::new());
+    let bad = store.change(|change| add(change, 0, "bad", "b")).unwrap();
+    for turn in 1..=MOST_TRIES {
+        let job = take(&store, u64::from(turn) * 10, 10).unwrap().unwrap();
+        assert_eq!((job.work.id.as_str(), job.work.tries), (bad.as_str(), turn));
+        assert!(failed(&store, "", 9).unwrap().is_empty());
+    }
+    let good = store.change(|change| add(change, 5000, "good", "g")).unwrap();
+    // It is in the way of the good one, and still the good one comes out.
+    let job = take(&store, 5000, 10).unwrap().unwrap();
+    assert_eq!(job.work.id, good);
+    if failed(&store, "", 9).unwrap().is_empty() {
+        assert!(take(&store, 5000, 10).unwrap().is_none());
+    }
+    let aside = failed(&store, "", 9).unwrap();
+    assert_eq!((aside.len(), aside[0].id.as_str(), aside[0].tries), (1, bad.as_str(), MOST_TRIES));
+
+    assert!(store.change(|change| again(change, &bad, 6000)).unwrap());
+    assert!(!store.change(|change| again(change, &bad, 6000)).unwrap(), "it is there only once");
+    assert!(failed(&store, "", 9).unwrap().is_empty());
+    assert!(store.change(|change| finish(change, &job)).unwrap());
+    let job = take(&store, 6000, 10).unwrap().unwrap();
+    assert_eq!((job.work.id.as_str(), job.work.tries), (bad.as_str(), 1));
+
+    // A worker that knows better does not wait for all the tries.
+    assert!(store.change(|change| fail(change, &job)).unwrap());
+    assert!(!store.change(|change| fail(change, &job)).unwrap(), "it is not this worker's any more");
+    assert!(take(&store, 9999, 10).unwrap().is_none());
+    assert_eq!(store.change(|change| drop_failed(change, &bad)).unwrap().unwrap(), job.work);
+    assert!(failed(&store, "", 9).unwrap().is_empty());
+}
+
+#[test]
+fn a_job_waits_comes_back_and_is_added_with_its_records() {
+    let store = Store::new(Memory::new());
+    let failed: io::Result<()> = store.change(|change| {
+        add(change, 10, "mail", "x")?;
+        Err(io::ErrorKind::Other.into())
+    });
+    assert!(failed.is_err());
+    assert!(take(&store, 99, 5).unwrap().is_none(), "a failed change added a job");
+    store.change(|change| add(change, 20, "b", "")).unwrap();
+    store.change(|change| add(change, 10, "a", "")).unwrap();
+    assert!(take(&store, 9, 5).unwrap().is_none());
+    let first = take(&store, 10, 5).unwrap().unwrap();
+    assert_eq!((first.work.kind.as_str(), first.work.tries), ("a", 1));
+    assert!(take(&store, 14, 5).unwrap().is_none());
+    let again = take(&store, 15, 60).unwrap().unwrap();
+    assert_eq!((again.work.kind.as_str(), again.work.tries), ("a", 2));
+    // The first worker is late: it has nothing to finish.
+    assert!(!store.change(|change| finish(change, &first)).unwrap());
+    assert!(store.change(|change| later(change, &again, 500)).unwrap());
+    assert_eq!(take(&store, 499, 5).unwrap().unwrap().work.kind, "b");
+    assert_eq!(take(&store, 500, 5).unwrap().unwrap().work.tries, 3);
+}
