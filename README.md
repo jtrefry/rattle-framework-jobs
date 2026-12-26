@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-jobs: Background jobs that are not lost in a restart. The picture is of Lanternlight, an olive rattlesnake by a marsh full of fireflies.">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-framework-jobs: Background jobs that are not lost in a restart. The picture is of Lanternlight, an olive rattlesnake by a marsh full of fireflies.">
 </p>
 
-<h1 align="center">rattle-jobs</h1>
+<h1 align="center">rattle-framework-jobs</h1>
 
 <p align="center">
   <b>Background jobs for <a href="https://github.com/anthropics/rattle">Rattle</a>, saved together with your app's data.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jtrefry/rattle-jobs/actions/workflows/test.yml"><img src="https://github.com/jtrefry/rattle-jobs/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/jtrefry/rattle-framework-jobs/actions/workflows/test.yml"><img src="https://github.com/jtrefry/rattle-framework-jobs/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
   <img src="https://img.shields.io/badge/never_panics-proved-12a071" alt="Never panics: proved">
   <img src="https://img.shields.io/badge/status-research_preview-orange" alt="Status: research preview">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
@@ -21,9 +21,9 @@
 
 ## The design
 
-A job is a piece of work that your app does later, such as sending an email or creating a report. Your app saves the job as a record in its [rattle-store](https://github.com/jtrefry/rattle-store), together with the data that the job is about. A worker, which is a thread in your app, picks up jobs and does them.
+A job is a piece of work that your app does later, such as sending an email or creating a report. Your app saves the job as a record in its [rattle-framework-store](https://github.com/jtrefry/rattle-framework-store), together with the data that the job is about. A worker, which is a thread in your app, picks up jobs and does them.
 
-**Building an app?** Start with a framework: [rattle-web](https://github.com/jtrefry/rattle-web) for websites, or [rattle-tiny-api](https://github.com/jtrefry/rattle-tiny-api) for JSON APIs. You can add this library to either one.
+**Building an app?** Start with a framework: [rattle-framework-web](https://github.com/jtrefry/rattle-framework-web) for websites, or [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api) for JSON APIs. You can add this library to either one.
 
 ## Why it is built this way
 
@@ -110,7 +110,7 @@ Call `finish` in the same change that saves the result. Then the result is saved
 | `fail` | Gives up on the job, because trying again would not help |
 | `failed`, `again`, `drop_failed` | Lists the jobs that failed, tries one again, or deletes one |
 
-A worker is a loop that calls `take`, does the job, and waits a moment when there is nothing to do. You can run several workers. With [rattle-store-postgres](https://github.com/jtrefry/rattle-store-postgres) they can be on different servers.
+A worker is a loop that calls `take`, does the job, and waits a moment when there is nothing to do. You can run several workers. With [rattle-framework-store-postgres](https://github.com/jtrefry/rattle-framework-store-postgres) they can be on different servers.
 
 ## What happens when a job fails
 
@@ -136,11 +136,11 @@ If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_fra
 bazel_dep(name = "rattle_framework_jobs")
 local_path_override(
     module_name = "rattle_framework_jobs",
-    path = "../rattle-jobs",
+    path = "../rattle-framework-jobs",
 )
 ```
 
-Rattle does not have a package registry yet, so your app has to list the folder of every library it uses. Add entries for `rattle-base`, `rattle-json` and `rattle-store` in the same way.
+Rattle does not have a package registry yet, so your app has to list the folder of every library it uses. Add entries for `rattle-framework-base`, `rattle-framework-json` and `rattle-framework-store` in the same way.
 
 ## See it in a real game
 
