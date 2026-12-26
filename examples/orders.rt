@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+
+//! Orders are saved at once, and a worker takes the payments later.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::io;
+use std::process::ExitCode;
+
+use base::{print, unix_time};
+use json::{FromJson, ToJson};
+use store::{Folder, Memory, Storage, Store};
+
+#[derive(FromJson, ToJson)]
+struct Order {
+    paid: bool,
+}
+
+/// Save the order and its job together. There is never one without the other.
+fn order<S: Storage>(store: &Store<S>, id: &str, now: u64) -> io::Result<()> {
+    let key = Folder::root().folder("orders")?.key(id)?;
+    store.change(|change| {
+        jobs::add(change, now, "take-payment", id)?;
+        change.put(&key, &Order { paid: false })
+    })
+}
+
+/// Do the next job that is due, and say whether there was one. If this worker
+/// dies, the job comes back in a minute.
+fn work<S: Storage>(store: &Store<S>, now: u64) -> io::Result<bool> {
+    let Some(job) = jobs::take(store, now, 60)? else {
+        return Ok(false);
+    };
+    let key = Folder::root().folder("orders")?.key(&job.work.body)?;
+    // Take the payment here.
+    store.change(|change| {
+        if jobs::finish(change, &job)? {
+            change.put(&key, &Order { paid: true })?;
+        }
+        Ok(true)
+    })
+}
+
+fn run() -> io::Result<()> {
+    let store = Store::new(Memory::new());
+    let now = unix_time().as_secs();
+    for id in ["first", "second"] {
+        order(&store, id, now)?;
+    }
+    while work(&store, now)? {}
+    for (id, order) in store.list::<Order>(&Folder::root().folder("orders")?, "", 10)? {
+        print(&format!("{id}: {}\n", if order.paid { "paid" } else { "not paid" }));
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}

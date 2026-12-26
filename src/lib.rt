@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: MIT
+
+//! Work to do later, kept in the app's own `rattle-store`.
+//!
+//! [`add`] a job in the same change as the records that it is about, so there
+//! is never one without the other. A worker [`take`]s the next job that is
+//! due, and [`finish`]es it in the same change as what it did. If the worker
+//! dies, the job comes back by itself. After [`MOST_TRIES`] it is put aside,
+//! and [`failed`] lists it.
+//!
+//! What a job does outside the store, such as sending an email, can happen
+//! twice: its worker may die after it and before [`finish`].
+//!
+//! The whole library is proved not to panic.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::io;
+
+use base::random_bytes;
+use json::{FromJson, Schema, ToJson};
+use store::{Change, Folder, Key, Storage, Store};
+
+/// How often a job is started before it is put aside.
+pub const MOST_TRIES: u32 = 10;
+
+/// How many of the first jobs a worker chooses from.
+const CHOICE: usize = 16;
+
+/// What there is to do.
+#[derive(FromJson, ToJson, Schema, Clone, Debug, PartialEq, Eq)]
+pub struct Work {
+    /// Names this job for as long as it exists.
+    pub id: String,
+    /// The app's own name for what to do.
+    pub kind: String,
+    /// What the app needs to know to do it, such as the key of a record.
+    pub body: String,
+    /// How often somebody has started it.
+    pub tries: u32,
+}
+
+/// A job that this worker has taken.
+#[derive(Clone, Debug)]
+pub struct Job {
+    key: Key,
+    /// What there is to do.
+    pub work: Work,
+}
+
+// A job's name starts with the time it is due, so the next one is always
+// first. Taking a job moves it to when its worker's time is up.
+
+fn waiting() -> io::Result<Folder> {
+    Folder::root().folder("jobs")
+}
+
+fn aside() -> io::Result<Folder> {
+    Folder::root().folder("failed-jobs")
+}
+
+fn due_key(due: u64, id: &str) -> io::Result<Key> {
+    waiting()?.key(&format!("{due:012}-{id}"))
+}
+
+/// Add a job: do `kind` with `body` at `due`, in seconds since 1970. The
+/// answer is its id.
+pub fn add<S: Storage>(change: &mut Change<'_, S>, due: u64, kind: &str, body: &str) -> io::Result<String> {
+    let id = format!("{:032x}", u128::from_be_bytes(random_bytes::<16>()?));
+    let work = Work { id: id.clone(), kind: kind.to_string(), body: body.to_string(), tries: 0 };
+    change.put(&due_key(due, &id)?, &work)?;
+    Ok(id)
+}
+
+/// What became of a job that a worker wanted.
+enum Taken {
+    Mine(Job),
+    /// Somebody else was first, or it has had all its tries.
+    Gone,
+}
+
+/// Take a job that is due at `now`, for `seconds`. `None` means that there is
+/// none. If the worker says nothing until its time is up, the job is due again.
+pub fn take<S: Storage>(store: &Store<S>, now: u64, seconds: u64) -> io::Result<Option<Job>> {
+    let first: Vec<(String, Work)> = store.list(&waiting()?, "", CHOICE)?;
+    let limit = format!("{:012}", now.saturating_add(1));
+    let mut due: Vec<(String, Work)> = first.into_iter().filter(|(name, _)| name.as_str() < limit.as_str()).collect();
+    // Start anywhere among them, so that many workers seldom want the same.
+    let start = usize::from(random_bytes::<1>().map_or(0, |[byte]| byte)).checked_rem(due.len()).unwrap_or(0);
+    due.rotate_left(start);
+    for (name, _) in due {
+        let old = waiting()?.key(&name)?;
+        let taken = store.change(|change| -> io::Result<Taken> {
+            let Some(mut work) = change.get::<Work>(&old)? else {
+                return Ok(Taken::Gone);
+            };
+            change.remove(&old);
+            if work.tries >= MOST_TRIES {
+                change.put(&aside()?.key(&work.id)?, &work)?;
+                return Ok(Taken::Gone);
+            }
+            work.tries = work.tries.saturating_add(1);
+            let mine = due_key(now.saturating_add(seconds), &work.id)?;
+            change.put(&mine, &work)?;
+            Ok(Taken::Mine(Job { key: mine, work }))
+        })?;
+        if let Taken::Mine(job) = taken {
+            return Ok(Some(job));
+        }
+    }
+    Ok(None)
+}
+
+/// Finish a job in the same change as what it did. `false` means that its time
+/// was up and that somebody else may have it, so the change should save
+/// nothing.
+pub fn finish<S: Storage>(change: &mut Change<'_, S>, job: &Job) -> io::Result<bool> {
+    let still_mine = change.get::<Work>(&job.key)?.is_some_and(|work| work.tries == job.work.tries);
+    if still_mine {
+        change.remove(&job.key);
+    }
+    Ok(still_mine)
+}
+
+/// Give a job back, to do at `due`. `false` is as in [`finish`].
+pub fn later<S: Storage>(change: &mut Change<'_, S>, job: &Job, due: u64) -> io::Result<bool> {
+    let still_mine = finish(change, job)?;
+    if still_mine {
+        change.put(&due_key(due, &job.work.id)?, &job.work)?;
+    }
+    Ok(still_mine)
+}
+
+/// Put a job aside now, because no other try can help. `false` is as in
+/// [`finish`].
+pub fn fail<S: Storage>(change: &mut Change<'_, S>, job: &Job) -> io::Result<bool> {
+    let still_mine = finish(change, job)?;
+    if still_mine {
+        change.put(&aside()?.key(&job.work.id)?, &job.work)?;
+    }
+    Ok(still_mine)
+}
+
+/// One page of the jobs that were put aside, in the order of their ids. Pass
+/// `""` as `after` for the first page, then the last id of the page before.
+pub fn failed<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Result<Vec<Work>> {
+    let page: Vec<(String, Work)> = store.list(&aside()?, after, limit)?;
+    Ok(page.into_iter().map(|(_, work)| work).collect())
+}
+
+/// Do a job that was put aside at `due`, with all its tries. `false` means that
+/// there is none with this id.
+pub fn again<S: Storage>(change: &mut Change<'_, S>, id: &str, due: u64) -> io::Result<bool> {
+    let Some(mut work) = drop_failed(change, id)? else {
+        return Ok(false);
+    };
+    work.tries = 0;
+    change.put(&due_key(due, &work.id)?, &work)?;
+    Ok(true)
+}
+
+/// Remove a job that was put aside, and answer what it was.
+pub fn drop_failed<S: Storage>(change: &mut Change<'_, S>, id: &str) -> io::Result<Option<Work>> {
+    let key = aside()?.key(id)?;
+    let work = change.get::<Work>(&key)?;
+    change.remove(&key);
+    Ok(work)
+}
+
+#[cfg(test)]
+mod tests;
