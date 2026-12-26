@@ -130,12 +130,12 @@ python3 libs/rattle-framework/scripts/app.py add jobs
 
 It also adds any other libraries that this one needs.
 
-If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_jobs//:jobs` to the `deps` in `BUILD.bazel`:
+If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_framework_jobs//:jobs` to the `deps` in `BUILD.bazel`:
 
 ```
-bazel_dep(name = "rattle_jobs")
+bazel_dep(name = "rattle_framework_jobs")
 local_path_override(
-    module_name = "rattle_jobs",
+    module_name = "rattle_framework_jobs",
     path = "../rattle-jobs",
 )
 ```
