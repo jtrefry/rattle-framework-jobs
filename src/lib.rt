@@ -84,9 +84,26 @@ enum Taken {
 /// Take a job that is due at `now`, for `seconds`. `None` means that there is
 /// none. If the worker says nothing until its time is up, the job is due again.
 pub fn take<S: Storage>(store: &Store<S>, now: u64, seconds: u64) -> io::Result<Option<Job>> {
-    let first: Vec<(String, Work)> = store.list(&waiting()?, "", CHOICE)?;
     let limit = format!("{:012}", now.saturating_add(1));
-    let mut due: Vec<(String, Work)> = first.into_iter().filter(|(name, _)| name.as_str() < limit.as_str()).collect();
+    loop {
+        let first: Vec<(String, Work)> = store.list(&waiting()?, "", CHOICE)?;
+        let due: Vec<_> = first.into_iter().filter(|(name, _)| name.as_str() < limit.as_str()).collect();
+        let full = due.len() == CHOICE;
+        let job = take_from(store, now, seconds, due)?;
+        // A full page can consist entirely of jobs that ran out of tries
+        // or went to other workers. Look again for the jobs behind them.
+        if job.is_some() || !full {
+            return Ok(job);
+        }
+    }
+}
+
+fn take_from<S: Storage>(
+    store: &Store<S>,
+    now: u64,
+    seconds: u64,
+    mut due: Vec<(String, Work)>,
+) -> io::Result<Option<Job>> {
     // Start anywhere among them, so that many workers seldom want the same.
     let start = usize::from(random_bytes::<1>().map_or(0, |[byte]| byte)).checked_rem(due.len()).unwrap_or(0);
     due.rotate_left(start);

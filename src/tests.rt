@@ -131,3 +131,21 @@ fn a_job_waits_comes_back_and_is_added_with_its_records() {
     assert_eq!(take(&store, 499, 5).unwrap().unwrap().work.kind, "b");
     assert_eq!(take(&store, 500, 5).unwrap().unwrap().work.tries, 3);
 }
+
+#[test]
+fn a_full_page_of_exhausted_jobs_does_not_hide_due_work() {
+    let store = Store::new(Memory::new());
+    for _ in 0..crate::CHOICE {
+        store.change(|change| add(change, 0, "retry", "")).unwrap();
+    }
+    for now in 0..u64::from(MOST_TRIES) {
+        for _ in 0..crate::CHOICE {
+            assert!(take(&store, now, 1).unwrap().is_some());
+        }
+    }
+    let now = u64::from(MOST_TRIES) + 1;
+    let id = store.change(|change| add(change, now, "ready", "")).unwrap();
+    let next = take(&store, now, 10).unwrap();
+    assert_eq!(next.map(|job| job.work.id), Some(id));
+    assert_eq!(failed(&store, "", crate::CHOICE + 1).unwrap().len(), crate::CHOICE);
+}
