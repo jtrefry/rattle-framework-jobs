@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#add-it-to-your-app">Add it to your app</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
+  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#how-do-i-add-this-library-to-my-app">How do I add this library to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
 </p>
 
 ## The design
@@ -120,7 +120,7 @@ A worker is a loop that calls `take`, does the job, and waits a moment when ther
 
 **Work outside the store can happen twice.** For example, a worker could send an email and crash before it calls `finish`. The next worker would then send the email again. Many online services accept an ID with each request so that they can ignore duplicates. Use `work.id` for that.
 
-## Add it to your app
+## How do I add this library to my app?
 
 You can add this library with the rattle-framework script, or you can clone it yourself. An app that you created with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) uses the script. An app that you set up by hand lists this library in Bazel.
 
