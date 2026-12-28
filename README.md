@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#add-it-to-your-app">Add it to your app</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
+  <a href="#the-design">The design</a> · <a href="#an-example">Example</a> · <a href="#what-is-included">What is included</a> · <a href="#how-do-i-add-this-library-to-my-app">How do I add this library to my app?</a> · <a href="https://github.com/jtrefry/rattle-framework">All libraries</a>
 </p>
 
 ## The design
@@ -120,17 +120,21 @@ A worker is a loop that calls `take`, does the job, and waits a moment when ther
 
 **Work outside the store can happen twice.** For example, a worker could send an email and crash before it calls `finish`. The next worker would then send the email again. Many online services accept an ID with each request so that they can ignore duplicates. Use `work.id` for that.
 
-## Add it to your app
+## How do I add this library to my app?
 
-If you created your app with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md), run this in the app's folder:
+You can add this library with the rattle-framework script, or you can clone it yourself. An app that you created with [rattle-framework](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) uses the script. An app that you set up by hand lists this library in Bazel.
+
+### How do I add it with the script?
+
+The script adds this library, and any other libraries that it needs. If you created your app with rattle-framework, run this command in the app's folder:
 
 ```sh
 python3 libs/rattle-framework/scripts/app.py add jobs
 ```
 
-It also adds any other libraries that this one needs.
+### How do I add a clone by hand?
 
-If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_framework_jobs//:jobs` to the `deps` in `BUILD.bazel`:
+The Bazel module for this library is named `rattle_framework_jobs`. Put a clone of the library next to your app, at `../rattle-framework-jobs`. Then add this to `MODULE.bazel`, and add `@rattle_framework_jobs//:jobs` to the `deps` in `BUILD.bazel`:
 
 ```
 bazel_dep(name = "rattle_framework_jobs")
@@ -140,7 +144,11 @@ local_path_override(
 )
 ```
 
-Rattle does not have a package registry yet, so your app has to list the folder of every library it uses. Add entries for `rattle-framework-base`, `rattle-framework-json` and `rattle-framework-store` in the same way.
+This library also needs `rattle-framework-base`, `rattle-framework-json`, and `rattle-framework-store`. Add those libraries in the same way.
+
+### Where are the shared clone and registry instructions?
+
+A hand-built app can clone this library, or it can get a listed library from the unofficial community registry. [Start an app](https://github.com/jtrefry/rattle-framework/blob/main/docs/start.md) has the shared instructions for both of those paths.
 
 ## See it in a real game
 
