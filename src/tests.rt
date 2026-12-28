@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use store::{Folder, Key, Memory, Storage, Store};
 
-use crate::{add, again, drop_failed, fail, failed, finish, later, take, MOST_TRIES};
+use crate::{add, again, drop_failed, fail, failed, finish, later, take, unreadable, MOST_TRIES};
 
 fn key(folder: &str, name: &str) -> Key {
     Folder::root().folder(folder).unwrap().key(name).unwrap()
@@ -148,4 +148,28 @@ fn a_full_page_of_exhausted_jobs_does_not_hide_due_work() {
     let next = take(&store, now, 10).unwrap();
     assert_eq!(next.map(|job| job.work.id), Some(id));
     assert_eq!(failed(&store, "", crate::CHOICE + 1).unwrap().len(), crate::CHOICE);
+}
+
+/// Records that are no jobs, first in line and more than one page of them.
+#[test]
+fn a_record_that_is_no_job_does_not_stop_the_queue() {
+    let store = Store::new(Memory::new());
+    let count = crate::CHOICE + 3;
+    store
+        .change(|change| -> io::Result<()> {
+            for index in 0..count {
+                change.put(&key("jobs", &format!("{index:012}-old")), &"not a job".to_string())?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let id = store.change(|change| add(change, 100, "good", "")).unwrap();
+    assert_eq!(take(&store, 100, 10).unwrap().map(|job| job.work.id), Some(id));
+    // They are kept, for a person to look at.
+    let kept = unreadable(&store, "", count + 1).unwrap();
+    assert_eq!(kept.len(), count);
+    assert!(kept.iter().all(|(_, record)| record.as_str() == Some("not a job")));
+    assert_eq!(unreadable(&store, &kept[0].0, 1).unwrap(), kept[1..2]);
+    assert!(failed(&store, "", 9).unwrap().is_empty());
+    assert!(take(&store, 100, 10).unwrap().is_none());
 }

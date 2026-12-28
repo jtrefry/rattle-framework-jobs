@@ -7,7 +7,9 @@
 //! job that is due, and [`finish`] in the same change that saves the result.
 //!
 //! If a worker crashes, another one can take the job later. A job that fails
-//! [`MOST_TRIES`] times is moved to a list of failed jobs. See [`failed`].
+//! [`MOST_TRIES`] times is moved to a list of failed jobs. See [`failed`]. A
+//! record that is not a job is moved too, so that it does not stop the others.
+//! See [`unreadable`].
 //!
 //! Work outside the store, such as sending an email, can happen twice, because
 //! a worker can crash after it and before [`finish`].
@@ -20,7 +22,7 @@
 use std::io;
 
 use base::random_bytes;
-use json::{FromJson, Schema, ToJson};
+use json::{FromJson, Schema, ToJson, Value};
 use store::{Change, Folder, Key, Storage, Store};
 
 /// How often a job is started before it is put aside.
@@ -61,6 +63,10 @@ fn aside() -> io::Result<Folder> {
     Folder::root().folder("failed-jobs")
 }
 
+fn not_jobs() -> io::Result<Folder> {
+    Folder::root().folder("unreadable-jobs")
+}
+
 fn due_key(due: u64, id: &str) -> io::Result<Key> {
     waiting()?.key(&format!("{due:012}-{id}"))
 }
@@ -86,28 +92,55 @@ enum Taken {
 pub fn take<S: Storage>(store: &Store<S>, now: u64, seconds: u64) -> io::Result<Option<Job>> {
     let limit = format!("{:012}", now.saturating_add(1));
     loop {
-        let first: Vec<(String, Work)> = store.list(&waiting()?, "", CHOICE)?;
-        let due: Vec<_> = first.into_iter().filter(|(name, _)| name.as_str() < limit.as_str()).collect();
-        let full = due.len() == CHOICE;
+        let mut first: Vec<(String, Value)> = store.list(&waiting()?, "", CHOICE)?;
+        first.retain(|(name, _)| name.as_str() < limit.as_str());
+        let full = first.len() == CHOICE;
+        let mut due = Vec::new();
+        for (name, record) in first {
+            if is_work(&record) {
+                due.push(name);
+            } else {
+                move_unreadable(store, &name)?;
+            }
+        }
         let job = take_from(store, now, seconds, due)?;
-        // A full page can consist entirely of jobs that ran out of tries
-        // or went to other workers. Look again for the jobs behind them.
+        // A full page can consist entirely of jobs that ran out of tries, went
+        // to other workers or cannot be read. Look again for the jobs behind
+        // them.
         if job.is_some() || !full {
             return Ok(job);
         }
     }
 }
 
+fn is_work(record: &Value) -> bool {
+    json::from_value::<Work>(record).is_ok()
+}
+
+/// Move a record that is not a job out of the way of the jobs behind it.
+fn move_unreadable<S: Storage>(store: &Store<S>, name: &str) -> io::Result<()> {
+    let old = waiting()?.key(name)?;
+    let new = not_jobs()?.key(name)?;
+    store.change(|change| -> io::Result<()> {
+        // Another worker may have moved it already.
+        if let Some(record) = change.get::<Value>(&old)?.filter(|record| !is_work(record)) {
+            change.remove(&old);
+            change.put(&new, &record)?;
+        }
+        Ok(())
+    })
+}
+
 fn take_from<S: Storage>(
     store: &Store<S>,
     now: u64,
     seconds: u64,
-    mut due: Vec<(String, Work)>,
+    mut due: Vec<String>,
 ) -> io::Result<Option<Job>> {
     // Start anywhere among them, so that many workers seldom want the same.
     let start = usize::from(random_bytes::<1>().map_or(0, |[byte]| byte)).checked_rem(due.len()).unwrap_or(0);
     due.rotate_left(start);
-    for (name, _) in due {
+    for name in due {
         let old = waiting()?.key(&name)?;
         let taken = store.change(|change| -> io::Result<Taken> {
             let Some(mut work) = change.get::<Work>(&old)? else {
@@ -165,6 +198,13 @@ pub fn fail<S: Storage>(change: &mut Change<'_, S>, job: &Job) -> io::Result<boo
 pub fn failed<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Result<Vec<Work>> {
     let page: Vec<(String, Work)> = store.list(&aside()?, after, limit)?;
     Ok(page.into_iter().map(|(_, work)| work).collect())
+}
+
+/// One page of the records that stood among the jobs and are none, with their
+/// names. An app that writes only with [`add`] has none. Pass `""` as `after`
+/// for the first page, then the last name of the page before.
+pub fn unreadable<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Result<Vec<(String, Value)>> {
+    store.list(&not_jobs()?, after, limit)
 }
 
 /// Do a job that was put aside at `due`, with all its tries. `false` means that
