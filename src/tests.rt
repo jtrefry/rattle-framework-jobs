@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use store::{Folder, Key, Memory, Storage, Store};
 
-use crate::{add, again, drop_failed, fail, failed, finish, later, take, MOST_TRIES};
+use crate::{add, again, drop_failed, fail, failed, finish, later, take, unreadable, MOST_TRIES};
 
 fn key(folder: &str, name: &str) -> Key {
     Folder::root().folder(folder).unwrap().key(name).unwrap()
@@ -148,4 +148,29 @@ fn a_full_page_of_exhausted_jobs_does_not_hide_due_work() {
     let next = take(&store, now, 10).unwrap();
     assert_eq!(next.map(|job| job.work.id), Some(id));
     assert_eq!(failed(&store, "", crate::CHOICE + 1).unwrap().len(), crate::CHOICE);
+}
+
+/// Records that are no jobs, first in line and more than one page of them:
+/// JSON of another shape, jobs whose id cannot be a name, and text that is not
+/// JSON, like that of a damaged file.
+#[test]
+fn a_record_that_is_no_job_does_not_stop_the_queue() {
+    let odd = |id: &str, tries: u32| format!("{{\"id\":\"{id}\",\"kind\":\"k\",\"body\":\"\",\"tries\":{tries}}}");
+    let texts = ["\"not a job\"", "{\"id\":\"a\"}", "{\"id\":\"a\",\"ki", "", "\u{0}"].map(str::to_string);
+    for text in texts.into_iter().chain([odd("a/b", 0), odd("", 0), odd("", MOST_TRIES)]) {
+        let count = crate::CHOICE + 3;
+        let bad = |index: usize| (key("jobs", &format!("{index:012}-old")), Some(text.clone()));
+        let memory = Memory::new();
+        assert!(memory.save(&[], &(0..count).map(bad).collect::<Vec<_>>()).unwrap());
+        let store = Store::new(memory);
+        let id = store.change(|change| add(change, 100, "good", "")).unwrap();
+        assert_eq!(take(&store, 100, 10).unwrap().map(|job| job.work.id), Some(id), "{text:?}");
+        assert!(take(&store, 100, 10).unwrap().is_none());
+        // They are kept as they were, for a person to look at.
+        let kept = unreadable(&store, "", count + 1).unwrap();
+        assert_eq!(kept, (0..count).map(|index| (format!("{index:012}-old"), text.clone())).collect::<Vec<_>>());
+        assert_eq!(unreadable(&store, &kept[0].0, 1).unwrap(), kept[1..2]);
+        assert!(failed(&store, "", 9).unwrap().is_empty());
+        assert_eq!(store.list_text(&Folder::root().folder("jobs").unwrap(), "", 9).unwrap().len(), 1);
+    }
 }

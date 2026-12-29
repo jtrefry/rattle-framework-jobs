@@ -109,6 +109,7 @@ Call `finish` in the same change that saves the result. Then the result is saved
 | `later` | Puts the job back, to be tried at another time |
 | `fail` | Gives up on the job, because trying again would not help |
 | `failed`, `again`, `drop_failed` | Lists the jobs that failed, tries one again, or deletes one |
+| `unreadable` | Lists the records that stood among the jobs but are not jobs, with their text |
 
 A worker is a loop that calls `take`, does the job, and waits a moment when there is nothing to do. You can run several workers. With [rattle-framework-store-postgres](https://github.com/jtrefry/rattle-framework-store-postgres) they can be on different servers.
 
@@ -116,6 +117,7 @@ A worker is a loop that calls `take`, does the job, and waits a moment when ther
 
 - **The worker crashes or takes too long:** when its time is up, the job becomes available again and another worker can take it.
 - **The job fails every time:** after 10 tries it is moved to a list of failed jobs, so it does not run forever. Check `failed` now and then.
+- **A record among the jobs is not a job:** `take` moves it out of the way, so the other jobs still run. It can even be text that is not valid JSON. This happens only if something other than `add` wrote it, or if the storage was damaged. Check `unreadable` if you suspect that.
 - **The worker finishes too late:** `finish` returns `false`, because another worker may already have the job. In that case, do not save the result.
 
 **Work outside the store can happen twice.** For example, a worker could send an email and crash before it calls `finish`. The next worker would then send the email again. Many online services accept an ID with each request so that they can ignore duplicates. Use `work.id` for that.

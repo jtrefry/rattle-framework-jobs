@@ -5,5 +5,6 @@
 - Its one job: work to do later, kept in the app's store. Anything else belongs in another library.
 - It may be built on `rattle-framework-store`, `rattle-framework-json`, `rattle-framework-base`, and nothing else. It must not know where the records are.
 - A job must never be lost: each function that removes one from its place puts it in another, or is the one that ends it.
+- **One bad record must never stop the others.** Move it to a list where a person can find it, such as the one that `unreadable` shows, and go on. A test puts one in front of a good job, and one that is not even JSON.
 - `README.md` shows `examples/orders.rt`. CI fails if they differ.
 - A change is done when `bazel test //...` passes on Linux.
