@@ -22,7 +22,7 @@
 use std::io;
 
 use base::random_bytes;
-use json::{FromJson, Schema, ToJson, Value};
+use json::{FromJson, Schema, ToJson};
 use store::{Change, Folder, Key, Storage, Store};
 
 /// How often a job is started before it is put aside.
@@ -83,7 +83,7 @@ pub fn add<S: Storage>(change: &mut Change<'_, S>, due: u64, kind: &str, body: &
 /// What became of a job that a worker wanted.
 enum Taken {
     Mine(Job),
-    /// Somebody else was first, or it has had all its tries.
+    /// Somebody else was first, it has had all its tries, or it is no job.
     Gone,
 }
 
@@ -92,17 +92,11 @@ enum Taken {
 pub fn take<S: Storage>(store: &Store<S>, now: u64, seconds: u64) -> io::Result<Option<Job>> {
     let limit = format!("{:012}", now.saturating_add(1));
     loop {
-        let mut first: Vec<(String, Value)> = store.list(&waiting()?, "", CHOICE)?;
-        first.retain(|(name, _)| name.as_str() < limit.as_str());
-        let full = first.len() == CHOICE;
-        let mut due = Vec::new();
-        for (name, record) in first {
-            if is_work(&record) {
-                due.push(name);
-            } else {
-                move_unreadable(store, &name)?;
-            }
-        }
+        // As text, because one record that cannot be read must not hide the
+        // others.
+        let first = store.list_text(&waiting()?, "", CHOICE)?;
+        let due: Vec<String> = first.into_iter().map(|(name, _)| name).filter(|name| name.as_str() < limit.as_str()).collect();
+        let full = due.len() == CHOICE;
         let job = take_from(store, now, seconds, due)?;
         // A full page can consist entirely of jobs that ran out of tries, went
         // to other workers or cannot be read. Look again for the jobs behind
@@ -113,22 +107,10 @@ pub fn take<S: Storage>(store: &Store<S>, now: u64, seconds: u64) -> io::Result<
     }
 }
 
-fn is_work(record: &Value) -> bool {
-    json::from_value::<Work>(record).is_ok()
-}
-
-/// Move a record that is not a job out of the way of the jobs behind it.
-fn move_unreadable<S: Storage>(store: &Store<S>, name: &str) -> io::Result<()> {
-    let old = waiting()?.key(name)?;
-    let new = not_jobs()?.key(name)?;
-    store.change(|change| -> io::Result<()> {
-        // Another worker may have moved it already.
-        if let Some(record) = change.get::<Value>(&old)?.filter(|record| !is_work(record)) {
-            change.remove(&old);
-            change.put(&new, &record)?;
-        }
-        Ok(())
-    })
+/// Whether the names that this job needs can be made from its id. They always
+/// can if [`add`] made it.
+fn can_be_kept(work: &Work, due: u64) -> bool {
+    due_key(due, &work.id).is_ok() && aside().and_then(|folder| folder.key(&work.id)).is_ok()
 }
 
 fn take_from<S: Storage>(
@@ -140,10 +122,19 @@ fn take_from<S: Storage>(
     // Start anywhere among them, so that many workers seldom want the same.
     let start = usize::from(random_bytes::<1>().map_or(0, |[byte]| byte)).checked_rem(due.len()).unwrap_or(0);
     due.rotate_left(start);
+    let until = now.saturating_add(seconds);
     for name in due {
         let old = waiting()?.key(&name)?;
         let taken = store.change(|change| -> io::Result<Taken> {
-            let Some(mut work) = change.get::<Work>(&old)? else {
+            let read = match change.get::<Work>(&old) {
+                Ok(Some(work)) => Some(work).filter(|work| can_be_kept(work, until)),
+                Ok(None) => return Ok(Taken::Gone),
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
+                Err(error) => return Err(error),
+            };
+            let Some(mut work) = read else {
+                // It is no job. Move it out of the way of those behind it.
+                change.rename(&old, &not_jobs()?.key(&name)?)?;
                 return Ok(Taken::Gone);
             };
             change.remove(&old);
@@ -152,7 +143,7 @@ fn take_from<S: Storage>(
                 return Ok(Taken::Gone);
             }
             work.tries = work.tries.saturating_add(1);
-            let mine = due_key(now.saturating_add(seconds), &work.id)?;
+            let mine = due_key(until, &work.id)?;
             change.put(&mine, &work)?;
             Ok(Taken::Mine(Job { key: mine, work }))
         })?;
@@ -201,10 +192,11 @@ pub fn failed<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Re
 }
 
 /// One page of the records that stood among the jobs and are none, with their
-/// names. An app that writes only with [`add`] has none. Pass `""` as `after`
+/// names and their text, which may not even be JSON. An app that writes only
+/// with [`add`] has none, unless its storage was damaged. Pass `""` as `after`
 /// for the first page, then the last name of the page before.
-pub fn unreadable<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Result<Vec<(String, Value)>> {
-    store.list(&not_jobs()?, after, limit)
+pub fn unreadable<S: Storage>(store: &Store<S>, after: &str, limit: usize) -> io::Result<Vec<(String, String)>> {
+    store.list_text(&not_jobs()?, after, limit)
 }
 
 /// Do a job that was put aside at `due`, with all its tries. `false` means that
