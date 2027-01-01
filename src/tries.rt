@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT
+
+//! How often a job is tried.
+
+/// How often a job is started before it is put aside.
+pub const MOST_TRIES: u32 = 10;
+
+/// The number of the next try of a job that was started `tries` times. `None`
+/// means that it has had all of them.
+#[total]
+pub fn next_try(tries: u32) -> Option<u32>
+    ensures { (tries < 10 → result ≡ Some (tries + 1)) × (10 ≤ tries → result ≡ None) }
+{
+    if tries < MOST_TRIES { Some(tries + 1) } else { None }
+}

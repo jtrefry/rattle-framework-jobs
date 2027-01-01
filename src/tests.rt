@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use store::{Folder, Key, Memory, Storage, Store};
 
+use crate::tries::next_try;
 use crate::{add, again, drop_failed, fail, failed, finish, later, take, unreadable, MOST_TRIES};
 
 fn key(folder: &str, name: &str) -> Key {
@@ -173,4 +174,12 @@ fn a_record_that_is_no_job_does_not_stop_the_queue() {
         assert!(failed(&store, "", 9).unwrap().is_empty());
         assert_eq!(store.list_text(&Folder::root().folder("jobs").unwrap(), "", 9).unwrap().len(), 1);
     }
+}
+
+#[test]
+fn each_try_counts_once_and_the_tenth_is_the_last() {
+    assert_eq!(next_try(0), Some(1));
+    assert_eq!(next_try(MOST_TRIES - 1), Some(MOST_TRIES));
+    assert_eq!(next_try(MOST_TRIES), None);
+    assert_eq!(next_try(u32::MAX), None);
 }

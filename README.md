@@ -161,7 +161,7 @@ A hand-built app can clone this library, or it can get a listed library from the
 ## Before you use it in production
 
 - **Rattle is a research preview.** Anthropic says that it has not been security audited and should not be used in production. The same is true of this library.
-- **Know what the proof covers.** The compiler proves that this library is memory safe and can never panic. It does not prove that the library does the right thing. We use tests for that. [Rattle's threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) explains what the proofs assume.
+- **Know what the proof covers.** The compiler proves that this library is memory safe and can never panic. It also proves that a job is never started more than 10 times before it is put aside, and that each try counts once. For everything else, we use tests to check that the library does the right thing. [Rattle's threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) explains what the proofs assume.
 - **Running out of memory** still stops the program.
 
 ## More

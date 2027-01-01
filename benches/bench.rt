@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+
+//! How long the main functions take. `maraca bench` builds and runs this
+//! program, and reads the lines that it prints:
+//! `BENCH <function> <nanoseconds for one call> <MB per second>`.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::io;
+use std::time::Instant;
+
+use jobs::{add, finish, take};
+use store::{Memory, Store};
+
+const ROUNDS: u32 = 7;
+
+/// The fastest of some rounds, since everything else on the computer can only
+/// make a round slower.
+fn measure(name: &str, calls: u32, bytes: usize, work: impl Fn()) {
+    let mut best = f64::MAX;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..calls {
+            work();
+        }
+        let each = start.elapsed().as_nanos() as f64 / calls as f64;
+        if each < best {
+            best = each;
+        }
+    }
+    println!("BENCH {name} {best:.1} {:.1}", bytes as f64 * 1000.0 / best);
+}
+
+fn main() {
+    // In memory, so this is the time of the library, without a disk.
+    let store: Store<Memory> = Store::memory();
+    measure("add_take_finish", 2_000, 0, || {
+        let added = store.change(|change| -> io::Result<String> { add(change, 0, "email", "welcome/17") });
+        if let (Ok(_), Ok(Some(job))) = (added, take(&store, 1, 60)) {
+            black_box(store.change(|change| -> io::Result<bool> { finish(change, &job) }).is_ok());
+        }
+    });
+    for index in 0..1_000u32 {
+        if store.change(|change| -> io::Result<String> { add(change, 1_000, "email", &format!("welcome/{index}")) }).is_err() {
+            return;
+        }
+    }
+    measure("take_when_1000_wait", 2_000, 0, || {
+        black_box(take(&store, black_box(1), 60).is_ok());
+    });
+}
